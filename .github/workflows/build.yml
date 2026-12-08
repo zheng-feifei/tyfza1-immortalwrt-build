@@ -40,6 +40,13 @@ jobs:
           cd imm
           sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
 
+      - name: Initialize package feeds
+        run: |
+          set -eux
+          cd imm
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
       - name: Add MaoFan packages and first-boot defaults
         run: |
           set -eux
@@ -66,6 +73,7 @@ jobs:
           CONFIG_TARGET_rtl9617c_generic=y
           CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic=y
           CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-base=y
           CONFIG_PACKAGE_luci-theme-maofan=y
           CONFIG_PACKAGE_luci-app-maofan=y
           CONFIG_PACKAGE_maofan-data=y
@@ -73,13 +81,22 @@ jobs:
           CONFIG_PACKAGE_nlbwmon=y
           EOF
           make defconfig
-          grep -E '^CONFIG_TARGET_rtl9617c|^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic|^CONFIG_PACKAGE_(luci|luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun)=' .config
+          echo "=== selected config ==="
+          grep -E '^CONFIG_TARGET_rtl9617c|^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic|^CONFIG_PACKAGE_(luci|luci-base|luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun)=' .config
+          echo "=== fail-fast check (missing package = abort now, not after 40 min) ==="
+          grep -q '^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic=y' .config
+          grep -q '^CONFIG_PACKAGE_luci=y' .config
+          grep -q '^CONFIG_PACKAGE_luci-base=y' .config
+          grep -q '^CONFIG_PACKAGE_luci-theme-maofan=y' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-maofan=y' .config
+          grep -q '^CONFIG_PACKAGE_maofan-data=y' .config
+          grep -q '^CONFIG_PACKAGE_maofan-stun=y' .config
 
       - name: Build firmware
         run: |
           set -eux
           cd imm
-          make -j"$(nproc)"
+          make -j"$(nproc)" V=s
 
       - name: Collect images
         run: |
