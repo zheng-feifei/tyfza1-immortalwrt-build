@@ -100,8 +100,17 @@ jobs:
         run: |
           set -eux
           mkdir -p release
-          find imm/bin/targets/rtl9617c/generic -maxdepth 1 -type f -name '*tianyi-tyfza1-4ge-asic*' -print
-          find imm/bin/targets/rtl9617c/generic -maxdepth 1 -type f -name '*tianyi-tyfza1-4ge-asic*' -exec cp -v {} release/ \;
+          BIN=imm/bin/targets/rtl9617c/generic
+          echo "=== all files in $BIN ==="
+          ls -lh "$BIN"
+          # Device id uses underscores; the image filename uses hyphens (tianyi_tyfza1-4ge-asic).
+          # Match by device id first, fall back to any tyfza1/rtl9617c image.
+          find "$BIN" -maxdepth 1 -type f \( -name '*tianyi_tyfza1-4ge-asic*' -o -name '*tyfza1*4ge*asic*' \) -exec cp -v {} release/ \;
+          if [ -z "$(ls -A release)" ]; then
+            echo "no device-specific image; falling back to any tyfza1 image"
+            find "$BIN" -maxdepth 1 -type f -name '*tyfza1*' -exec cp -v {} release/ \;
+          fi
+          test -n "$(ls -A release)" || { echo "ERROR: no image collected"; exit 1; }
           (cd release && sha256sum * > SHA256SUMS.txt)
           ls -lh release
 
