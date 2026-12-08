@@ -1,0 +1,105 @@
+name: Build TYFZA1 4GE ASIC ImmortalWrt
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TARGET_PROFILE: tianyi_tyfza1_4ge_asic
+    steps:
+      - name: Checkout ImmortalWrt source
+        uses: actions/checkout@v4
+        with:
+          repository: crysister/rtl9617c-immortalwrt
+          ref: master
+          path: imm
+          fetch-depth: 1
+
+      - name: Checkout MaoFan theme
+        uses: actions/checkout@v4
+        with:
+          repository: huladabang/luci-theme-maofan
+          ref: main
+          path: maofan
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 cargo rustc
+          cd imm
+          bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+
+      - name: Add MaoFan packages and first-boot defaults
+        run: |
+          set -eux
+          cd imm
+          mkdir -p package/maofan files/etc/uci-defaults
+          cp -a ../maofan/packages/. package/maofan/
+          cat > files/etc/uci-defaults/99-tyfza1-maofan <<'EOF'
+          #!/bin/sh
+          uci set network.lan.ipaddr='192.168.31.100'
+          uci set network.lan.netmask='255.255.255.0'
+          uci commit network
+          uci set luci.main.mediaurlbase='/luci-static/maofan'
+          uci commit luci
+          exit 0
+          EOF
+          chmod +x files/etc/uci-defaults/99-tyfza1-maofan
+
+      - name: Configure target
+        run: |
+          set -eux
+          cd imm
+          cat > .config <<'EOF'
+          CONFIG_TARGET_rtl9617c=y
+          CONFIG_TARGET_rtl9617c_generic=y
+          CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic=y
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-theme-maofan=y
+          CONFIG_PACKAGE_luci-app-maofan=y
+          CONFIG_PACKAGE_maofan-data=y
+          CONFIG_PACKAGE_maofan-stun=y
+          CONFIG_PACKAGE_nlbwmon=y
+          EOF
+          make defconfig
+          grep -E '^CONFIG_TARGET_rtl9617c|^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic|^CONFIG_PACKAGE_(luci|luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun)=' .config
+
+      - name: Build firmware
+        run: |
+          set -eux
+          cd imm
+          make -j"$(nproc)"
+
+      - name: Collect images
+        run: |
+          set -eux
+          mkdir -p release
+          find imm/bin/targets/rtl9617c/generic -maxdepth 1 -type f -name '*tianyi-tyfza1-4ge-asic*' -print
+          find imm/bin/targets/rtl9617c/generic -maxdepth 1 -type f -name '*tianyi-tyfza1-4ge-asic*' -exec cp -v {} release/ \;
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          ls -lh release
+
+      - name: Publish release
+        run: |
+          set -eux
+          TAG="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ID}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "TYFZA1 4GE ASIC ImmortalWrt $TAG" --generate-notes release/*
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tyfza1-4ge-asic-immortalwrt
+          path: release/*
+          retention-days: 30
