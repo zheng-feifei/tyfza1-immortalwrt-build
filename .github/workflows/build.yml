@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
 
+env:
+  RUST_TARGET: aarch64-unknown-linux-musl
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -24,10 +27,27 @@ jobs:
 
       - name: Install build dependencies
         run: |
+          set -eux
           sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 llvm-18 cargo rustc
+          sudo apt-get install -y clang-18 lld-18 llvm-18
           cd imm
           sudo bash -c 'bash <(curl -fsSL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+
+      - name: Prepare Rust toolchain with musl target
+        run: |
+          set -eux
+          export PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup
+          rustup toolchain list
+          rustup target add "$RUST_TARGET"
+          rustup target list --installed | sort | tee /tmp/rust-targets.txt
+          grep -qx "$RUST_TARGET" /tmp/rust-targets.txt
+          rustc -vV
+          cargo --version
+          printf 'pub fn smoke() {}\n' > /tmp/smoke.rs
+          rustc --target "$RUST_TARGET" --crate-type=staticlib -O /tmp/smoke.rs -o /tmp/libsmoke.a
+          ls -l /tmp/libsmoke.a
+          echo "RUST-TOOLCHAIN-OK target=$RUST_TARGET"
 
       - name: Initialize package feeds
         run: |
@@ -35,18 +55,20 @@ jobs:
           cd imm
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          test -d feeds/rtl9617c/rtl9617c-pon-control
+          test -f feeds/rtl9617c/rtl9617c-pon-control/omci/Cargo.lock
 
       - name: Configure target (TYFZA1 4GE ASIC, base firmware + LuCI only)
         run: |
           set -eux
           cd imm
-          cat > .config <<'EOF'
-          CONFIG_TARGET_rtl9617c=y
-          CONFIG_TARGET_rtl9617c_generic=y
-          CONFIG_TARGET_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic=y
-          CONFIG_PACKAGE_luci=y
-          CONFIG_PACKAGE_luci-base=y
-          EOF
+          {
+            echo 'CONFIG_TARGET_rtl9617c=y'
+            echo 'CONFIG_TARGET_rtl9617c_generic=y'
+            echo 'CONFIG_TARGET_rtl9617c_generic_DEVICE_tianyi_tyfza1_4ge_asic=y'
+            echo 'CONFIG_PACKAGE_luci=y'
+            echo 'CONFIG_PACKAGE_luci-base=y'
+          } > .config
           make defconfig
           echo "=== selected config ==="
           grep -E '^CONFIG_TARGET_rtl9617c|^CONFIG_PACKAGE_(luci|luci-base)=' .config
@@ -56,9 +78,21 @@ jobs:
           grep -q '^CONFIG_PACKAGE_luci-base=y' .config
           echo "FAIL-FAST OK: device=tianyi_tyfza1_4ge_asic"
 
+      - name: Verify cargo resolution for rtl9617c-pon-control
+        run: |
+          set -eux
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cd imm
+          CARGO_BIN="$(command -v cargo)"
+          echo "cargo=$CARGO_BIN"
+          echo "rustc=$(rustc --version)"
+          echo "target=$RUST_TARGET"
+          test -x "$CARGO_BIN"
+
       - name: Build firmware
         run: |
           set -eux
+          export PATH="$HOME/.cargo/bin:$PATH"
           cd imm
           make -j"$(nproc)" V=s
 
